@@ -1,0 +1,36 @@
+{
+  "name": "cola-plugin-nowledge-mem",
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Nowledge Mem plugin for Cola",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsup src/index.ts src/client.ts src/tools.ts src/observer.ts src/utils.ts --format esm --dts --out-dir dist --clean",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@marswave/cola-plugin-sdk": "0.0.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsup": "^8.5.0",
+    "typescript": "^5.8.0"
+  },
+  "cola": {
+    "plugin": {
+      "id": "nowledge-mem",
+      "entry": "./dist/index.js",
+      "minSdkVersion": "0.5.0"
+    },
+    "channel": {
+      "label": "Nowledge Mem",
+      "description": "Personal memory tools, recall, and Cola conversation capture",
+      "aliases": [
+        "nmem",
+        "memory"
+      ],
+      "docsPath": "/channels/nowledge-mem"
+    }
+  }
+}
