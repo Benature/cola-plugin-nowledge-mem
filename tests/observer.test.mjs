@@ -57,6 +57,36 @@ test("observer creates thread on first flush after append 404, then appends delt
   assert.equal(calls[2].messages.length, 2);
 });
 
+test("observer captures SDK assistant message stream", async () => {
+  const calls = [];
+  const client = {
+    appendThread: async (id, messages) => {
+      calls.push({ op: "append", id, messages });
+      throw new HttpError("HTTP 404: not found", 404);
+    },
+    createThread: async (title, content, messages, source, id) => {
+      calls.push({ op: "create", title, content, messages, source, id });
+      return {};
+    },
+    readWorkingMemory: async () => ({ available: false, content: "" }),
+    search: async () => [],
+  };
+  const observer = new ConversationObserver(client, settings({ recallPolicy: "off" }), console);
+
+  await observer.handleMessageEvent({ sessionId: "s-sdk", message: { role: "user", content: "hello from user" } });
+  await observer.handleAssistantMessageStart({ type: "message:start", sessionId: "s-sdk", origin: { kind: "desktop" } });
+  await observer.handleAssistantMessageUpdate({ type: "message:update", sessionId: "s-sdk", origin: { kind: "desktop" }, deltaText: "hel" });
+  await observer.handleAssistantMessageUpdate({ type: "message:update", sessionId: "s-sdk", origin: { kind: "desktop" }, deltaText: "lo" });
+  await observer.handleAssistantMessageEnd({ type: "message:end", sessionId: "s-sdk", origin: { kind: "desktop" }, text: "hello" });
+  await observer.flushSession("s-sdk");
+  await observer.dispose();
+
+  const createCall = calls.find((call) => call.op === "create");
+  assert.ok(createCall);
+  assert.deepEqual(createCall.messages.map((message) => message.role), ["user", "assistant"]);
+  assert.equal(createCall.messages[1].content, "hello");
+});
+
 test("recall injects into mutable payload once per thread", async () => {
   const client = {
     appendThread: async () => ({}),

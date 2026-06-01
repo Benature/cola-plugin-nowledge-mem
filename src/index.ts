@@ -9,6 +9,7 @@ import {
   DEFAULT_API_URL,
   normalizeRecallPolicy,
   normalizeUrl,
+  readNmemCliConfig,
   resolveAmbientSpace,
 } from "./utils.js";
 
@@ -43,8 +44,17 @@ export function resolveSettings(config: ConfigReader | undefined, logger?: Logge
   settings: PluginSettings;
   ambientSpaceSource: string;
 } {
-  const apiUrl = normalizeUrl(String(readConfig(config, "apiUrl", DEFAULT_API_URL) || DEFAULT_API_URL));
-  const apiKey = String(readConfig(config, "apiKey", "") || "").trim();
+  const cliConfig = readNmemCliConfig(logger);
+  const configuredApiUrl = String(readConfig(config, "apiUrl", "") || "").trim();
+  const configuredApiKey = String(readConfig(config, "apiKey", "") || "").trim();
+  const normalizedConfiguredApiUrl = configuredApiUrl ? normalizeUrl(configuredApiUrl) : "";
+  const hasExplicitRemoteOrAuth = Boolean(
+    configuredApiKey || (normalizedConfiguredApiUrl && normalizedConfiguredApiUrl !== DEFAULT_API_URL),
+  );
+  const apiUrl = hasExplicitRemoteOrAuth
+    ? normalizeUrl(configuredApiUrl || DEFAULT_API_URL)
+    : normalizeUrl(cliConfig.apiUrl || DEFAULT_API_URL);
+  const apiKey = hasExplicitRemoteOrAuth ? configuredApiKey : configuredApiKey || String(cliConfig.apiKey || "").trim();
   const configuredSpace = String(readConfig(config, "space", "") || "");
   const spaceTemplate = String(readConfig(config, "spaceTemplate", "") || "");
   const ambientSpace = resolveAmbientSpace(configuredSpace, spaceTemplate, logger);
@@ -214,7 +224,7 @@ const plugin = definePlugin({
     logger.info?.(
       `nowledge-mem activated for Cola (recallPolicy=${settings.recallPolicy}, autoCapture=${settings.autoCapture}, mode=${
         settings.apiUrl === DEFAULT_API_URL ? "local" : `remote -> ${settings.apiUrl}`
-      }, space=${settings.space || "Default"}, spaceSource=${ambientSpaceSource})`,
+      }, auth=${settings.apiKey ? "configured" : "none"}, space=${settings.space || "Default"}, spaceSource=${ambientSpaceSource})`,
     );
 
   },

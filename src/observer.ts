@@ -7,7 +7,7 @@ import {
   stableThreadId,
 } from "./utils.js";
 
-type Disposable = { dispose?: () => void };
+type Disposable = { dispose?: () => void } | (() => void);
 
 type RuntimeEvents = {
   on?: (eventName: string, handler: (event: unknown) => void | Promise<void>, options?: unknown) => Disposable | void;
@@ -37,6 +37,7 @@ type ThreadBuffer = {
 
 export class ConversationObserver {
   private readonly buffers = new Map<string, ThreadBuffer>();
+  private readonly assistantStreams = new Map<string, string>();
   private readonly recalledSessions = new Set<string>();
   private readonly disposables: Disposable[] = [];
 
@@ -52,7 +53,7 @@ export class ConversationObserver {
       if (!events?.on) return;
       try {
         const disposable = events.on(name, handler, { scope: "all" });
-        if (disposable?.dispose) this.disposables.push(disposable);
+        if (disposable) this.disposables.push(disposable);
       } catch (error) {
         this.logger.warn?.(
           `nowledge-mem: failed to subscribe ${name}: ${
@@ -62,11 +63,20 @@ export class ConversationObserver {
       }
     };
 
+    // Current Cola SDK emits assistant messages as a stream:
+    // message:start -> message:update(deltaText)* -> message:end(text).
+    register("message:start", (event) => this.handleAssistantMessageStart(event));
+    register("message:update", (event) => this.handleAssistantMessageUpdate(event));
+    register("message:end", (event) => this.handleAssistantMessageEnd(event));
+    register("turn:end", (event) => this.handleTurnEnd(event));
+
+    // Keep legacy/tolerant subscriptions for older runtimes and tests that provide
+    // complete message payloads. Unsupported names are ignored by runtimes that
+    // validate event names, and failures are logged at warn level above.
     register("message:*", (event) => this.handleMessageEvent(event));
     register("message", (event) => this.handleMessageEvent(event));
     register("message:create", (event) => this.handleMessageEvent(event));
     register("message:created", (event) => this.handleMessageEvent(event));
-    register("turn:end", (event) => this.handleTurnEnd(event));
 
     return {
       dispose: () => this.dispose(),
@@ -76,7 +86,11 @@ export class ConversationObserver {
   async dispose(): Promise<void> {
     for (const disposable of this.disposables.splice(0)) {
       try {
-        disposable.dispose?.();
+        if (typeof disposable === "function") {
+          disposable();
+        } else {
+          disposable.dispose?.();
+        }
       } catch {
         // Ignore teardown errors.
       }
@@ -143,6 +157,38 @@ export class ConversationObserver {
     }
   }
 
+  async handleAssistantMessageStart(event: unknown): Promise<void> {
+    const sessionId = resolveSessionId(event);
+    if (sessionId === undefined) return;
+    this.assistantStreams.set(sessionKeyFromSessionId(sessionId), "");
+  }
+
+  async handleAssistantMessageUpdate(event: unknown): Promise<void> {
+    const record = asRecord(event);
+    const sessionId = resolveSessionId(event);
+    if (sessionId === undefined) return;
+    const deltaText = extractText(record.deltaText);
+    if (!deltaText) return;
+    const sessionKey = sessionKeyFromSessionId(sessionId);
+    this.assistantStreams.set(sessionKey, `${this.assistantStreams.get(sessionKey) ?? ""}${deltaText}`);
+  }
+
+  async handleAssistantMessageEnd(event: unknown): Promise<void> {
+    const record = asRecord(event);
+    const sessionId = resolveSessionId(event);
+    if (sessionId === undefined) return;
+    const sessionKey = sessionKeyFromSessionId(sessionId);
+    const text = extractText(record.text) || this.assistantStreams.get(sessionKey) || "";
+    this.assistantStreams.delete(sessionKey);
+    if (!text.trim()) return;
+
+    if (this.settings.autoCapture) {
+      const buffer = this.ensureBuffer(sessionKey, sessionId);
+      buffer.messages.push({ role: "assistant", content: text });
+      this.resetIdleTimer(sessionKey);
+    }
+  }
+
   async handleTurnEnd(event: unknown): Promise<void> {
     const sessionId = resolveSessionId(event);
     if (sessionId === undefined) {
@@ -150,7 +196,7 @@ export class ConversationObserver {
       await Promise.allSettled(flushes);
       return;
     }
-    const key = typeof sessionId === "string" ? sessionId : JSON.stringify(sessionId);
+    const key = sessionKeyFromSessionId(sessionId);
     await this.flushSession(key);
   }
 
@@ -335,6 +381,10 @@ function resolveSessionId(event: unknown): unknown {
   const record = asRecord(event);
   const message = asRecord(record.message || record.payload || record.data);
   return record.sessionId ?? message.sessionId ?? record.conversationId ?? message.conversationId ?? record.threadId ?? message.threadId;
+}
+
+function sessionKeyFromSessionId(sessionId: unknown): string {
+  return typeof sessionId === "string" ? sessionId : JSON.stringify(sessionId);
 }
 
 function asRecord(input: unknown): Record<string, unknown> {

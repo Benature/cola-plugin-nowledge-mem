@@ -21,7 +21,7 @@
     "plugin": {
       "id": "nowledge-mem",
       "entry": "./dist/index.js",
-      "minSdkVersion": "0.5.0"
+      "minSdkVersion": "0.0.2"
     },
     "channel": {
       "label": "Nowledge Mem",

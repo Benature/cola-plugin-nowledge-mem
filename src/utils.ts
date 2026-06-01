@@ -1,7 +1,55 @@
 import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 import type { Logger, RecallPolicy } from "./types.js";
 
 export const DEFAULT_API_URL = "http://127.0.0.1:14242";
+
+export type NmemCliConfig = {
+  apiUrl?: string;
+  apiKey?: string;
+};
+
+export function readNmemCliConfig(logger?: Logger): NmemCliConfig {
+  const userHome = process.env.HOME;
+  const userName = process.env.USER || process.env.LOGNAME;
+  const candidates = [
+    process.env.NMEM_CONFIG,
+    userHome ? join(userHome, ".nowledge-mem", "config.json") : undefined,
+    join(homedir(), ".nowledge-mem", "config.json"),
+    userName ? join("/Users", userName, ".nowledge-mem", "config.json") : undefined,
+  ].filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+
+  for (const path of candidates) {
+    try {
+      if (!existsSync(path)) continue;
+      const parsed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+      return {
+        apiUrl:
+          typeof parsed.apiUrl === "string"
+            ? parsed.apiUrl
+            : typeof parsed.api_url === "string"
+              ? parsed.api_url
+              : undefined,
+        apiKey:
+          typeof parsed.apiKey === "string"
+            ? parsed.apiKey
+            : typeof parsed.api_key === "string"
+              ? parsed.api_key
+              : undefined,
+      };
+    } catch (error) {
+      logger?.warn?.(
+        `nowledge-mem: could not read nmem CLI config at ${path}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  return {};
+}
 
 export function clamp(value: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, value));
